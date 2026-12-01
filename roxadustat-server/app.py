@@ -57,9 +57,9 @@ def db():
 
 def teacher_key():
     try:
-        with open(KEY_FILE, encoding="utf-8") as f:
+        with open(KEY_FILE, encoding="utf-8-sig") as f:
             return f.read().strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return ""
 
 
