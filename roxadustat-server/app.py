@@ -221,7 +221,12 @@ class Handler(SimpleHTTPRequestHandler):
         if url.path == "/api/health":
             return self.send_json(200, {"ok": True})
         if url.path == "/api/submissions.csv":
-            key, given = teacher_key(), (parse_qs(url.query).get("key") or [""])[0]
+            key = teacher_key()
+            try:
+                values = parse_qs(url.query, keep_blank_values=True, errors="strict").get("key", [])
+            except (ValueError, UnicodeError):
+                values = []
+            given = values[0] if len(values) == 1 else ""
             if not key or not hmac.compare_digest(key.encode("utf-8"), given.encode("utf-8")):
                 return self.send_json(403, {"ok": False, "error": "forbidden"})
             body = export_csv()
