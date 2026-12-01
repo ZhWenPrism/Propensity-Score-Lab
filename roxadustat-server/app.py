@@ -57,9 +57,9 @@ def db():
 
 def teacher_key():
     try:
-        with open(KEY_FILE, encoding="utf-8") as f:
+        with open(KEY_FILE, encoding="utf-8-sig") as f:
             return f.read().strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return ""
 
 
@@ -86,6 +86,15 @@ def enum_choice(value, choices):
     if value is not None and (not isinstance(value, str) or value not in choices):
         raise ValueError("bad selection")
     return value if value in choices else None
+
+
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
 
 
 def validate(data):
@@ -212,7 +221,12 @@ class Handler(SimpleHTTPRequestHandler):
         if url.path == "/api/health":
             return self.send_json(200, {"ok": True})
         if url.path == "/api/submissions.csv":
-            key, given = teacher_key(), (parse_qs(url.query).get("key") or [""])[0]
+            key = teacher_key()
+            try:
+                values = parse_qs(url.query, keep_blank_values=True, errors="strict").get("key", [])
+            except (ValueError, UnicodeError):
+                values = []
+            given = values[0] if len(values) == 1 else ""
             if not key or not hmac.compare_digest(key.encode("utf-8"), given.encode("utf-8")):
                 return self.send_json(403, {"ok": False, "error": "forbidden"})
             body = export_csv()
@@ -252,7 +266,7 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("incomplete request body")
             if self.headers.get_content_type() != "application/json":
                 return self.send_json(415, {"ok": False, "error": "media_type"})
-            sub = validate(json.loads(body.decode("utf-8")))
+            sub = validate(json.loads(body.decode("utf-8"), object_pairs_hook=unique_json_object))
         except (ValueError, RecursionError):
             return self.send_json(400, {"ok": False, "error": "invalid"})
         created = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
