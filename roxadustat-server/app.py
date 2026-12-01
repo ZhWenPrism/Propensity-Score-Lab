@@ -88,6 +88,15 @@ def enum_choice(value, choices):
     return value if value in choices else None
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
+
+
 def validate(data):
     """Return a sanitised submission or raise ValueError."""
     if not isinstance(data, dict):
@@ -252,7 +261,7 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("incomplete request body")
             if self.headers.get_content_type() != "application/json":
                 return self.send_json(415, {"ok": False, "error": "media_type"})
-            sub = validate(json.loads(body.decode("utf-8")))
+            sub = validate(json.loads(body.decode("utf-8"), object_pairs_hook=unique_json_object))
         except (ValueError, RecursionError):
             return self.send_json(400, {"ok": False, "error": "invalid"})
         created = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
