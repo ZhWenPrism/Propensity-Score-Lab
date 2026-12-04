@@ -5,13 +5,27 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const f2 = x => (Number.isFinite(x) ? x.toFixed(2) : "—");
 
 
+const SIM_STATE_DEFAULTS = { trueHR: 1.0, dropPlaHigh: 0.85, postMult: 1.0, seed: 1 };
+function restoreSimulation(saved) {
+  const current = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+  const result = { ...SIM_STATE_DEFAULTS };
+  for (const key of Object.keys(result)) {
+    const value = current[key];
+    const valid = Number.isFinite(value) && (key === "seed" ? Number.isSafeInteger(value) && value >= 0
+      : key === "dropPlaHigh" ? value >= 0 && value <= 1 : key === "trueHR" ? value > 0 : value >= 0);
+    if (valid) result[key] = value;
+  }
+  return result;
+}
+
 const STORE_KEY = "roxa-bra-v2";
 const state = Object.assign({
   agency: null, pop: "ndd", nddPick: null, ddPick: null, include613: false, split: false,
   read: {}, shotOpen: {}, decisions: {}, revealed: false, compared: false, debateStep: 1, debateAll: true,
   hw: {}, viewAgency: null, weight: 20,
-  sim: { trueHR: 1.0, dropPlaHigh: 0.85, postMult: 1.0, seed: 1 }
+  sim: { ...SIM_STATE_DEFAULTS }
 }, (() => { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } })());
+state.sim = restoreSimulation(state.sim);
 const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* storage unavailable */ } };
 const allMode = () => state.compared;
 
