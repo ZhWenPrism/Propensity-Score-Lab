@@ -60,8 +60,11 @@ function coxHR(time, event, x, strata) {
     beta += step; cur = next;
     if (Math.abs(step) < 1e-9) break;
   }
+  const missing = { hr: NaN, lo: NaN, hi: NaN };
+  if (!Number.isFinite(cur.I) || cur.I <= 1e-10 || !Number.isFinite(beta)) return missing;
   const se = Math.sqrt(1 / cur.I);
-  return { hr: Math.exp(beta), lo: Math.exp(beta - 1.96 * se), hi: Math.exp(beta + 1.96 * se) };
+  const result = { hr: Math.exp(beta), lo: Math.exp(beta - 1.96 * se), hi: Math.exp(beta + 1.96 * se) };
+  return Object.values(result).every(v => Number.isFinite(v) && v > 0) ? result : missing;
 }
 
 const SIM_DEFAULTS = {
