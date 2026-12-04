@@ -7,6 +7,7 @@
 
 const MIN_REASON = 8;
 let apiOnline = null;
+let apiCheck = null;
 
 const HW_DEFAULTS = { started: false, name: "", answers: {}, submitted: false, submittedAt: null, online: false };
 const hw = () => {
@@ -17,12 +18,16 @@ const hw = () => {
 const answerOf = id => hw().answers[id] || { layers: [], reason: "" };
 
 function checkApi() {
-  if (apiOnline !== null) return;
+  if (apiOnline !== null) return apiCheck || Promise.resolve();
   apiOnline = false;
-  fetch("api/health", { cache: "no-store" })
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  apiCheck = fetch("api/health", { cache: "no-store", signal: controller.signal })
     .then(r => (r.ok ? r.json() : null))
     .then(j => { apiOnline = !!(j && j.ok); renderHwStatus(); })
-    .catch(() => renderHwStatus());
+    .catch(() => renderHwStatus())
+    .finally(() => clearTimeout(timeout));
+  return apiCheck;
 }
 
 function renderHwStatus() {
@@ -145,6 +150,7 @@ async function submitHomework() {
     const r = await fetch("api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     online = r.ok && !!(await r.json()).ok;
   } catch { /* static hosting: no endpoint */ }
+  if (!online) await checkApi();
   if (!online && apiOnline) {
     msg.textContent = "提交失败，请重试。";
     $("hw-submit").disabled = false;
