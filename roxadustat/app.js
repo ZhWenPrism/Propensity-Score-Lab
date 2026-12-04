@@ -5,13 +5,27 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const f2 = x => (Number.isFinite(x) ? x.toFixed(2) : "—");
 
 
+const SIM_STATE_DEFAULTS = { trueHR: 1.0, dropPlaHigh: 0.85, postMult: 1.0, seed: 1 };
+function restoreSimulation(saved) {
+  const current = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+  const result = { ...SIM_STATE_DEFAULTS };
+  for (const key of Object.keys(result)) {
+    const value = current[key];
+    const valid = Number.isFinite(value) && (key === "seed" ? Number.isSafeInteger(value) && value >= 0
+      : key === "dropPlaHigh" ? value >= 0 && value <= 1 : key === "trueHR" ? value > 0 : value >= 0);
+    if (valid) result[key] = value;
+  }
+  return result;
+}
+
 const STORE_KEY = "roxa-bra-v2";
 const state = Object.assign({
   agency: null, pop: "ndd", nddPick: null, ddPick: null, include613: false, split: false,
   read: {}, shotOpen: {}, decisions: {}, revealed: false, compared: false, debateStep: 1, debateAll: true,
   hw: {}, viewAgency: null, weight: 20,
-  sim: { trueHR: 1.0, dropPlaHigh: 0.85, postMult: 1.0, seed: 1 }
+  sim: { ...SIM_STATE_DEFAULTS }
 }, (() => { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } })());
+state.sim = restoreSimulation(state.sim);
 const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* storage unavailable */ } };
 const allMode = () => state.compared;
 
@@ -61,18 +75,22 @@ document.addEventListener("mousemove", e => {
 
 // ---- forest plot (HTML positioned, readable at any width) -----------------
 function forest(rows, { refs = [{ x: 1 }], truth = null, pick = null, clickable = true } = {}) {
-  const vals = rows.flatMap(r => [r.lo, r.hi]).concat(refs.map(r => r.x), truth ? [truth] : []);
+  refs = refs.filter(r => Number.isFinite(r.x) && r.x > 0);
+  truth = Number.isFinite(truth) && truth > 0 ? truth : null;
+  const vals = rows.flatMap(r => [r.lo, r.hi]).concat(refs.map(r => r.x), truth ? [truth] : []).filter(v => Number.isFinite(v) && v > 0);
   const lo = Math.min(0.7, ...vals) / 1.05, hi = Math.max(1.5, ...vals) * 1.05;
   const pos = v => ((Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo))) * 100;
   const ticks = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 2.5].filter(t => t >= lo && t <= hi);
   const refLines = refs.map(r => `<i class="ref${r.dashed ? " margin" : ""}" style="left:${pos(r.x)}%"></i>`).join("")
     + (truth ? `<i class="ref truth" style="left:${pos(truth)}%"></i>` : "");
   const body = rows.map(r => {
+    const estimable = [r.hr, r.lo, r.hi].every(v => Number.isFinite(v) && v > 0) && r.lo <= r.hr && r.hr <= r.hi;
+    const interval = estimable ? `<i class="ci ${r.agency || "neutral"}" style="left:${pos(r.lo)}%;width:${pos(r.hi) - pos(r.lo)}%"></i><i class="pt ${r.agency || "neutral"}" style="left:${pos(r.hr)}%"></i>` : "";
     const tag = clickable ? "button" : "div";
     const attrs = clickable ? `type="button" data-pick="${r.id}" aria-pressed="${pick === r.id}"` : "";
     return `<${tag} class="frow" ${attrs} data-tip="${esc(`${r.label}<br>HR ${f2(r.hr)}（${f2(r.lo)}–${f2(r.hi)}）${r.role ? `<br>${r.role}` : ""}`)}">
       <span class="flabel">${r.agency ? `<span class="dot ${r.agency}"></span>` : ""}<span><b>${esc(r.label)}</b>${r.role ? `<small>${esc(r.role)}</small>` : ""}</span></span>
-      <span class="track">${refLines}<i class="ci ${r.agency || "neutral"}" style="left:${pos(r.lo)}%;width:${pos(r.hi) - pos(r.lo)}%"></i><i class="pt ${r.agency || "neutral"}" style="left:${pos(r.hr)}%"></i></span>
+      <span class="track">${refLines}${interval}</span>
       <span class="fval">${f2(r.hr)}<small>${f2(r.lo)}–${f2(r.hi)}</small></span>
     </${tag}>`;
   }).join("");
