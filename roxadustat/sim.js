@@ -69,8 +69,26 @@ const SIM_DEFAULTS = {
   trueHR: 1.0, dropPlaHigh: 0.85, dropPlaLow: 0.45, dropRoxHigh: 0.35, dropRoxLow: 0.38, postMult: 1.0, stopMax: 1.0
 };
 
-function simulateTrial(params, seed) {
+function trialParams(params, seed) {
+  if (params != null && (typeof params !== "object" || Array.isArray(params))) throw new RangeError("params must be an object");
+  if (!Number.isSafeInteger(seed) || seed < 0) throw new RangeError("seed must be a non-negative safe integer");
+  if (Object.keys(params || {}).some(key => !Object.prototype.hasOwnProperty.call(SIM_DEFAULTS, key))) throw new RangeError("unknown simulation parameter");
   const p = { ...SIM_DEFAULTS, ...params };
+  if (!Number.isSafeInteger(p.nPerArm) || p.nPerArm < 1) throw new RangeError("nPerArm must be a positive safe integer");
+  for (const key of ["years", "trueHR"]) {
+    if (!Number.isFinite(p[key]) || p[key] <= 0) throw new RangeError(key + " must be finite and positive");
+  }
+  for (const key of ["rateLow", "rateHigh", "postMult", "stopMax"]) {
+    if (!Number.isFinite(p[key]) || p[key] < 0) throw new RangeError(key + " must be finite and non-negative");
+  }
+  for (const key of ["pHigh", "dropPlaHigh", "dropPlaLow", "dropRoxHigh", "dropRoxLow"]) {
+    if (!Number.isFinite(p[key]) || p[key] < 0 || p[key] > 1) throw new RangeError(key + " must lie in [0, 1]");
+  }
+  return p;
+}
+
+function simulateTrial(params, seed) {
+  const p = trialParams(params, seed);
   const rand = rngFrom(seed);
   const expo = rate => -Math.log(Math.max(rand(), 1e-12)) / rate;
   const T = p.years, win = 7 / 365;
@@ -105,6 +123,9 @@ function simulateTrial(params, seed) {
 
 // Repeat the trial to separate systematic bias from chance: point = geometric mean, range = min–max.
 function simulateMany(params, firstSeed, reps = 10) {
+  if (!Number.isSafeInteger(reps) || reps < 1) throw new RangeError("reps must be a positive safe integer");
+  trialParams(params, firstSeed);
+  if (!Number.isSafeInteger(firstSeed * 1000 + reps - 1)) throw new RangeError("derived simulation seeds exceed the safe integer range");
   const runs = Array.from({ length: reps }, (_, i) => simulateTrial(params, firstSeed * 1000 + i));
   const summarise = key => {
     const hrs = runs.map(r => r[key].hr);
