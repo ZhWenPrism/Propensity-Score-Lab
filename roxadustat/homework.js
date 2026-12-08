@@ -17,8 +17,9 @@ const hw = () => {
 };
 const answerOf = id => hw().answers[id] || { layers: [], reason: "" };
 
-function checkApi() {
-  if (apiOnline !== null) return apiCheck || Promise.resolve();
+function checkApi(retry = false) {
+  if (apiCheck) return apiCheck;
+  if (apiOnline === true || (apiOnline === false && !retry)) return Promise.resolve();
   apiOnline = false;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
@@ -26,7 +27,7 @@ function checkApi() {
     .then(r => (r.ok ? r.json() : null))
     .then(j => { apiOnline = !!(j && j.ok); renderHwStatus(); })
     .catch(() => renderHwStatus())
-    .finally(() => clearTimeout(timeout));
+    .finally(() => { clearTimeout(timeout); apiCheck = null; });
   return apiCheck;
 }
 
@@ -150,7 +151,7 @@ async function submitHomework() {
     const r = await fetch("api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     online = r.ok && !!(await r.json()).ok;
   } catch { /* static hosting: no endpoint */ }
-  if (!online) await checkApi();
+  if (!online) await checkApi(true);
   if (!online && apiOnline) {
     msg.textContent = "提交失败，请重试。";
     $("hw-submit").disabled = false;
