@@ -5,7 +5,7 @@ test('an online failure keeps homework editable and enables retry',async()=>{
  const document={getElementById(id){if(!elements.has(id))elements.set(id,el());return elements.get(id);}};
  const state={agency:'fda',decisions:{},hw:{name:'',answers:{q1:{layers:['evidence'],reason:'a complete reason'}}}};
  const context={document,state,$:id=>document.getElementById(id),save(){},renderHomework(){},confirm:()=>true,
-   HOMEWORK:[{id:'q1'}],NDD_ANALYSES:[],DD_ANALYSES:[],fetch:async()=>({ok:false}),Date};
+   HOMEWORK:[{id:'q1'}],NDD_ANALYSES:[],DD_ANALYSES:[],fetch:async()=>({ok:false}),Date,AbortController,setTimeout,clearTimeout};
  const source=fs.readFileSync(path.join(__dirname,'../roxadustat/homework.js'),'utf8');
  const view=vm.runInNewContext(source+'\napiOnline=true;({submitHomework,hw})',context);
  await view.submitHomework();

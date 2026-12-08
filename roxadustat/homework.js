@@ -147,10 +147,13 @@ async function submitHomework() {
     answers: HOMEWORK.map(q => ({ id: q.id, layers: answerOf(q.id).layers, reason: answerOf(q.id).reason.trim() }))
   };
   let online = false;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const r = await fetch("api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const r = await fetch("api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: controller.signal });
     online = r.ok && !!(await r.json()).ok;
   } catch { /* static hosting: no endpoint */ }
+  finally { clearTimeout(timeout); }
   if (!online) await checkApi(true);
   if (!online && apiOnline) {
     msg.textContent = "提交失败，请重试。";
