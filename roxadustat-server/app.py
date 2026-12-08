@@ -18,6 +18,7 @@ import json
 import mimetypes
 import os
 import posixpath
+import re
 import sqlite3
 import sys
 from datetime import datetime, timedelta
@@ -251,8 +252,11 @@ class Handler(SimpleHTTPRequestHandler):
         if urlsplit(self.path).path != "/api/submit":
             return self.send_json(404, {"ok": False})
         try:
-            lengths = [int(value.strip()) for header in self.headers.get_all("Content-Length", [])
-                       for value in header.split(",")]
+            values = [value.strip(" \t") for header in self.headers.get_all("Content-Length", [])
+                      for value in header.split(",")]
+            if any(re.fullmatch(r"[0-9]+", value) is None for value in values):
+                raise ValueError("invalid content length")
+            lengths = [int(value) for value in values]
         except ValueError:
             lengths = []
         if len(set(lengths)) > 1:
