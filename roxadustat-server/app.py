@@ -230,7 +230,10 @@ class Handler(SimpleHTTPRequestHandler):
             given = values[0] if len(values) == 1 else ""
             if not key or not hmac.compare_digest(key.encode("utf-8"), given.encode("utf-8")):
                 return self.send_json(403, {"ok": False, "error": "forbidden"})
-            body = export_csv()
+            try:
+                body = export_csv()
+            except sqlite3.Error:
+                return self.send_json(503, {"ok": False, "error": "storage"})
             self.send_response(200)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
             self.send_header("Content-Disposition", "attachment; filename=\"homework.csv\"")
@@ -274,10 +277,13 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self.send_json(400, {"ok": False, "error": "invalid"})
         created = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-        with closing(db()) as con:
-            with con:
-                cur = con.execute("INSERT INTO submissions (created_at, name, agency, payload) VALUES (?, ?, ?, ?)",
-                                  (created, sub["name"], sub["agency"], json.dumps(sub, ensure_ascii=False)))
+        try:
+            with closing(db()) as con:
+                with con:
+                    cur = con.execute("INSERT INTO submissions (created_at, name, agency, payload) VALUES (?, ?, ?, ?)",
+                                      (created, sub["name"], sub["agency"], json.dumps(sub, ensure_ascii=False)))
+        except sqlite3.Error:
+            return self.send_json(503, {"ok": False, "error": "storage"})
         return self.send_json(200, {"ok": True, "id": cur.lastrowid})
 
 
