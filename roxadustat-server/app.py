@@ -18,6 +18,7 @@ import json
 import mimetypes
 import os
 import posixpath
+import re
 import sqlite3
 import sys
 from datetime import datetime, timedelta
@@ -229,7 +230,10 @@ class Handler(SimpleHTTPRequestHandler):
             given = values[0] if len(values) == 1 else ""
             if not key or not hmac.compare_digest(key.encode("utf-8"), given.encode("utf-8")):
                 return self.send_json(403, {"ok": False, "error": "forbidden"})
-            body = export_csv()
+            try:
+                body = export_csv()
+            except sqlite3.Error:
+                return self.send_json(503, {"ok": False, "error": "storage"})
             self.send_response(200)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
             self.send_header("Content-Disposition", "attachment; filename=\"homework.csv\"")
@@ -251,8 +255,11 @@ class Handler(SimpleHTTPRequestHandler):
         if urlsplit(self.path).path != "/api/submit":
             return self.send_json(404, {"ok": False})
         try:
-            lengths = [int(value.strip()) for header in self.headers.get_all("Content-Length", [])
-                       for value in header.split(",")]
+            values = [value.strip(" \t") for header in self.headers.get_all("Content-Length", [])
+                      for value in header.split(",")]
+            if any(re.fullmatch(r"[0-9]+", value) is None for value in values):
+                raise ValueError("invalid content length")
+            lengths = [int(value) for value in values]
         except ValueError:
             lengths = []
         if len(set(lengths)) > 1:
@@ -270,10 +277,13 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self.send_json(400, {"ok": False, "error": "invalid"})
         created = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-        with closing(db()) as con:
-            with con:
-                cur = con.execute("INSERT INTO submissions (created_at, name, agency, payload) VALUES (?, ?, ?, ?)",
-                                  (created, sub["name"], sub["agency"], json.dumps(sub, ensure_ascii=False)))
+        try:
+            with closing(db()) as con:
+                with con:
+                    cur = con.execute("INSERT INTO submissions (created_at, name, agency, payload) VALUES (?, ?, ?, ?)",
+                                      (created, sub["name"], sub["agency"], json.dumps(sub, ensure_ascii=False)))
+        except sqlite3.Error:
+            return self.send_json(503, {"ok": False, "error": "storage"})
         return self.send_json(200, {"ok": True, "id": cur.lastrowid})
 
 
@@ -284,12 +294,19 @@ class Server(ThreadingMixIn, HTTPServer):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     port = int(argv[0]) if argv else PORT
-    os.makedirs(DATA_DIR, exist_ok=True)
-    db().close()
+    if not 0 <= port <= 65535:
+        raise ValueError("port must be between 0 and 65535")
     if not os.path.isfile(os.path.join(SITE_DIR, "index.html")):
         sys.exit("site not found: %s" % SITE_DIR)
-    print("serving %s on %s:%d; data in %s" % (SITE_DIR, HOST, port, DATA_DIR), flush=True)
-    Server((HOST, port), Handler).serve_forever()
+    os.makedirs(DATA_DIR, exist_ok=True)
+    db().close()
+    server = Server((HOST, port), Handler)
+    try:
+        print("serving %s on %s:%d; data in %s" %
+              (SITE_DIR, HOST, server.server_address[1], DATA_DIR), flush=True)
+        server.serve_forever()
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":

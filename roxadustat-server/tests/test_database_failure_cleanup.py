@@ -37,7 +37,7 @@ class DatabaseFailureCleanupTest(unittest.TestCase):
         handler.rfile = io.BytesIO(body)
         con = MagicMock()
         con.execute.side_effect = sqlite3.OperationalError("insert failed")
-        with patch.object(app, "db", return_value=con):
-            with self.assertRaisesRegex(sqlite3.OperationalError, "insert failed"):
-                handler.do_POST()
+        with patch.object(app, "db", return_value=con), patch.object(handler, "send_json") as response:
+            handler.do_POST()
+        response.assert_called_once_with(503, {"ok": False, "error": "storage"})
         con.close.assert_called_once()

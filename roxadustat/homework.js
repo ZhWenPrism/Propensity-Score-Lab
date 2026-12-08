@@ -17,8 +17,9 @@ const hw = () => {
 };
 const answerOf = id => hw().answers[id] || { layers: [], reason: "" };
 
-function checkApi() {
-  if (apiOnline !== null) return apiCheck || Promise.resolve();
+function checkApi(retry = false) {
+  if (apiCheck) return apiCheck;
+  if (apiOnline === true || (apiOnline === false && !retry)) return Promise.resolve();
   apiOnline = false;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
@@ -26,7 +27,7 @@ function checkApi() {
     .then(r => (r.ok ? r.json() : null))
     .then(j => { apiOnline = !!(j && j.ok); renderHwStatus(); })
     .catch(() => renderHwStatus())
-    .finally(() => clearTimeout(timeout));
+    .finally(() => { clearTimeout(timeout); apiCheck = null; });
   return apiCheck;
 }
 
@@ -146,11 +147,14 @@ async function submitHomework() {
     answers: HOMEWORK.map(q => ({ id: q.id, layers: answerOf(q.id).layers, reason: answerOf(q.id).reason.trim() }))
   };
   let online = false;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const r = await fetch("api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const r = await fetch("api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: controller.signal });
     online = r.ok && !!(await r.json()).ok;
   } catch { /* static hosting: no endpoint */ }
-  if (!online) await checkApi();
+  finally { clearTimeout(timeout); }
+  if (!online) await checkApi(true);
   if (!online && apiOnline) {
     msg.textContent = "提交失败，请重试。";
     $("hw-submit").disabled = false;
