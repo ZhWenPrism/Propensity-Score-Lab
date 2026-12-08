@@ -284,12 +284,19 @@ class Server(ThreadingMixIn, HTTPServer):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     port = int(argv[0]) if argv else PORT
-    os.makedirs(DATA_DIR, exist_ok=True)
-    db().close()
+    if not 0 <= port <= 65535:
+        raise ValueError("port must be between 0 and 65535")
     if not os.path.isfile(os.path.join(SITE_DIR, "index.html")):
         sys.exit("site not found: %s" % SITE_DIR)
-    print("serving %s on %s:%d; data in %s" % (SITE_DIR, HOST, port, DATA_DIR), flush=True)
-    Server((HOST, port), Handler).serve_forever()
+    os.makedirs(DATA_DIR, exist_ok=True)
+    db().close()
+    server = Server((HOST, port), Handler)
+    try:
+        print("serving %s on %s:%d; data in %s" %
+              (SITE_DIR, HOST, server.server_address[1], DATA_DIR), flush=True)
+        server.serve_forever()
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":
