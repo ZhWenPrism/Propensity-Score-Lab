@@ -20,6 +20,7 @@ import os
 import posixpath
 import re
 import sqlite3
+import socket
 import sys
 from datetime import datetime, timedelta
 from http.server import HTTPServer, SimpleHTTPRequestHandler
@@ -35,6 +36,7 @@ PORT = int(os.environ.get("BRA_PORT", "8080"))
 HOST = os.environ.get("BRA_HOST", "0.0.0.0")
 DB = os.path.join(DATA_DIR, "submissions.db")
 MAX_BODY = 64 * 1024
+REQUEST_TIMEOUT = 30
 
 AGENCIES = {"fda": "FDA", "ema": "EMA", "nmpa": "NMPA", "pmda": "PMDA"}
 LAYERS = {"evidence": "证据不同", "method": "口径不同", "value": "价值不同"}
@@ -176,6 +178,10 @@ def checked_static_path(path):
 class Handler(SimpleHTTPRequestHandler):
     server_version = "BRA"
 
+    def setup(self):
+        self.request.settimeout(REQUEST_TIMEOUT)
+        SimpleHTTPRequestHandler.setup(self)
+
     def translate_path(self, path):
         path = posixpath.normpath(unquote(urlsplit(path).path))
         parts = [p for p in path.split("/") if p and p not in (".", "..")]
@@ -199,7 +205,7 @@ class Handler(SimpleHTTPRequestHandler):
         return SimpleHTTPRequestHandler.send_head(self)
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), urlsplit(self.path).path))
+        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), urlsplit(getattr(self, "path", "")).path))
 
     def end_headers(self):
         if urlsplit(self.path).path.startswith("/api/"):
@@ -274,6 +280,9 @@ class Handler(SimpleHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json":
                 return self.send_json(415, {"ok": False, "error": "media_type"})
             sub = validate(json.loads(body.decode("utf-8"), object_pairs_hook=unique_json_object))
+        except socket.timeout:
+            self.close_connection = True
+            return self.send_json(408, {"ok": False, "error": "timeout"})
         except (ValueError, RecursionError):
             return self.send_json(400, {"ok": False, "error": "invalid"})
         created = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -298,10 +307,10 @@ def main(argv=None):
         raise ValueError("port must be between 0 and 65535")
     if not os.path.isfile(os.path.join(SITE_DIR, "index.html")):
         sys.exit("site not found: %s" % SITE_DIR)
-    os.makedirs(DATA_DIR, exist_ok=True)
-    db().close()
     server = Server((HOST, port), Handler)
     try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        db().close()
         print("serving %s on %s:%d; data in %s" %
               (SITE_DIR, HOST, server.server_address[1], DATA_DIR), flush=True)
         server.serve_forever()
