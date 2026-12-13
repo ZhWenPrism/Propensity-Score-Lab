@@ -298,10 +298,10 @@ def main(argv=None):
         raise ValueError("port must be between 0 and 65535")
     if not os.path.isfile(os.path.join(SITE_DIR, "index.html")):
         sys.exit("site not found: %s" % SITE_DIR)
-    os.makedirs(DATA_DIR, exist_ok=True)
-    db().close()
     server = Server((HOST, port), Handler)
     try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        db().close()
         print("serving %s on %s:%d; data in %s" %
               (SITE_DIR, HOST, server.server_address[1], DATA_DIR), flush=True)
         server.serve_forever()
