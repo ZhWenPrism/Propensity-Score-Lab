@@ -271,7 +271,7 @@ function outcomeAnalysis(cohort, w, { cluster = null, robust = true, km = false 
   result.essT = ess(cohort, w, 1);
   result.essC = ess(cohort, w, 0);
   result.nUsed = w.filter(v => v > 0).length;
-  result.maxWeight = Math.max(...w);
+  result.maxWeight = w.reduce((maximum, value) => Math.max(maximum, value), -Infinity);
   if (km) { result.km1 = kaplanMeier(cohort, w, 1); result.km0 = kaplanMeier(cohort, w, 0); }
   return result;
 }
