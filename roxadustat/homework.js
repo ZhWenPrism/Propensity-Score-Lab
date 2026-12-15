@@ -6,6 +6,7 @@
 // Uses state/save/esc/srcChips/quoteBlock from app.js at call time.
 
 const MIN_REASON = 8;
+const pendingHomework = new WeakSet();
 let apiOnline = null;
 let apiCheck = null;
 
@@ -97,20 +98,21 @@ function renderHomework() {
 }
 
 function homeworkText() {
-  const h = hw(), ag = state.agency, d = state.decisions[ag] || {};
+  const h = hw(), snapshot = h.submission, ag = snapshot ? snapshot.agency : state.agency;
+  const d = snapshot ? snapshot.decision : state.decisions[ag] || {};
   const names = (map, ks) => (ks || []).map(k => map[k]).filter(Boolean).join("、") || "未填";
   const lines = [
     "获益-风险评估沙盘 · 课后作业",
-    `姓名：${h.name}`,
+    `姓名：${snapshot ? snapshot.name : h.name}`,
     `扮演机构：${AGENCIES[ag].name}（${AGENCIES[ag].when}）`,
-    `提交时间：${new Date(h.submittedAt).toLocaleString("zh-CN", { hour12: false })}`,
+    `提交时间：${new Date(snapshot ? snapshot.client_time : h.submittedAt).toLocaleString("zh-CN", { hour12: false })}`,
     "",
     `你们的结论：NDD ${DECISIONS[d.ndd] || "未填"}；DD ${DECISIONS[d.dd] || "未填"}；风险管理 ${names(RISK_TOOLS, d.rm)}`,
     `结论理由：${d.reason || "未填"}`,
     ""
   ];
   HOMEWORK.forEach((q, i) => {
-    const a = answerOf(q.id);
+    const a = snapshot ? snapshot.answers.find(answer => answer.id === q.id) : answerOf(q.id);
     lines.push(`第 ${i + 1} 题 ${q.title}`, `  选择：${names(LAYERS, a.layers)}`, `  理由：${a.reason}`, "");
   });
   return lines.join("\r\n");
@@ -121,14 +123,18 @@ function downloadHomework() {
   const blob = new Blob(["﻿" + homeworkText()], { type: "text/plain;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = `课后作业_${h.name}_${AGENCIES[state.agency].short}.txt`;
+  const agency = h.submission ? h.submission.agency : state.agency;
+  link.download = `课后作业_${h.name}_${AGENCIES[agency].short}.txt`;
   document.body.appendChild(link);
   link.click();
   setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 0);
 }
 
 async function submitHomework() {
-  const h = hw(), msg = $("hw-msg");
+  const h = hw();
+  if (h.submitted || pendingHomework.has(h)) return;
+  const msg = $("hw-msg"), agency = state.agency;
+  const isCurrent = () => state.hw === h && state.agency === agency;
   h.name = ($("hw-name").value || "").trim();
   const missing = HOMEWORK.map((q, i) => {
     const a = answerOf(q.id);
@@ -137,33 +143,41 @@ async function submitHomework() {
   if (!h.name) { msg.textContent = "请先填写姓名。"; $("hw-name").focus(); return; }
   if (missing.length) { msg.textContent = `第 ${missing.join("、")} 题还没答完：每题选一层，并写一两句理由。`; $(`hw-${HOMEWORK[missing[0] - 1].id}`).scrollIntoView({ block: "center" }); return; }
   if (!confirm("提交后不能再修改，确定提交？")) return;
-  msg.textContent = "正在提交……";
-  $("hw-submit").disabled = true;
-  h.submittedAt = new Date().toISOString();
-  const payload = {
-    name: h.name, agency: state.agency, client_time: h.submittedAt,
-    decision: state.decisions[state.agency] || {},
-    primary: { ndd: (NDD_ANALYSES.find(r => r.id === state.nddPick) || {}).label || "", dd: (DD_ANALYSES.find(r => r.id === state.ddPick) || {}).label || "" },
-    answers: HOMEWORK.map(q => ({ id: q.id, layers: answerOf(q.id).layers, reason: answerOf(q.id).reason.trim() }))
-  };
-  let online = false;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  pendingHomework.add(h);
   try {
-    const r = await fetch("api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: controller.signal });
-    online = r.ok && !!(await r.json()).ok;
-  } catch { /* static hosting: no endpoint */ }
-  finally { clearTimeout(timeout); }
-  if (!online) await checkApi(true);
-  if (!online && apiOnline) {
-    msg.textContent = "提交失败，请重试。";
-    $("hw-submit").disabled = false;
-    h.submittedAt = null;
-    return;
-  }
-  h.submitted = true; h.online = online;
-  save(); renderHomework();
-  $("hw-panel").scrollIntoView();
+    msg.textContent = "正在提交……";
+    $("hw-submit").disabled = true;
+    h.submittedAt = new Date().toISOString();
+    const payload = JSON.parse(JSON.stringify({
+      name: h.name, agency, client_time: h.submittedAt,
+      decision: state.decisions[agency] || {},
+      primary: { ndd: (NDD_ANALYSES.find(r => r.id === state.nddPick) || {}).label || "", dd: (DD_ANALYSES.find(r => r.id === state.ddPick) || {}).label || "" },
+      answers: HOMEWORK.map(q => ({ id: q.id, layers: answerOf(q.id).layers, reason: answerOf(q.id).reason.trim() }))
+    }));
+    let online = false;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const r = await fetch("api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: controller.signal });
+      online = r.ok && !!(await r.json()).ok;
+    } catch { /* static hosting: no endpoint */ }
+    finally { clearTimeout(timeout); }
+    if (!isCurrent()) return;
+    if (!online) await checkApi(true);
+    if (!isCurrent()) return;
+    if (!online && apiOnline) {
+      msg.textContent = "提交失败，请重试。";
+      $("hw-submit").disabled = false;
+      h.submittedAt = null;
+      return;
+    }
+    h.submission = payload; h.name = payload.name; h.submittedAt = payload.client_time;
+    h.answers = Object.fromEntries(payload.answers.map(answer => [answer.id, {layers: [...answer.layers], reason: answer.reason}]));
+    h.submitted = true; h.online = online;
+    save(); renderHomework();
+    $("hw-panel").scrollIntoView();
+  } finally {pendingHomework.delete(h);}
+
 }
 
 const board5 = document.getElementById("board5");

@@ -204,13 +204,27 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         return SimpleHTTPRequestHandler.send_head(self)
 
+    def request_path(self):
+        try:
+            return urlsplit(getattr(self, "path", "")).path
+        except ValueError:
+            return ""
+
+    def parse_target(self):
+        try:
+            return urlsplit(self.path)
+        except ValueError:
+            self.send_json(400, {"ok": False, "error": "invalid"})
+            return None
+
     def log_message(self, fmt, *args):
-        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), urlsplit(getattr(self, "path", "")).path))
+        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), self.request_path()))
 
     def end_headers(self):
-        if urlsplit(self.path).path.startswith("/api/"):
+        path = self.request_path()
+        if path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
-        elif urlsplit(self.path).path in ("/", "/index.html"):
+        elif path in ("/", "/index.html"):
             self.send_header("Cache-Control", "no-cache")
         SimpleHTTPRequestHandler.end_headers(self)
 
@@ -224,7 +238,9 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_GET(self):
-        url = urlsplit(self.path)
+        url = self.parse_target()
+        if url is None:
+            return
         if url.path == "/api/health":
             return self.send_json(200, {"ok": True})
         if url.path == "/api/submissions.csv":
@@ -253,12 +269,18 @@ class Handler(SimpleHTTPRequestHandler):
         return SimpleHTTPRequestHandler.do_GET(self)
 
     def do_HEAD(self):
-        if urlsplit(self.path).path.startswith("/api/"):
+        url = self.parse_target()
+        if url is None:
+            return
+        if url.path.startswith("/api/"):
             return self.do_GET()
         return SimpleHTTPRequestHandler.do_HEAD(self)
 
     def do_POST(self):
-        if urlsplit(self.path).path != "/api/submit":
+        url = self.parse_target()
+        if url is None:
+            return
+        if url.path != "/api/submit":
             return self.send_json(404, {"ok": False})
         try:
             values = [value.strip(" \t") for header in self.headers.get_all("Content-Length", [])
