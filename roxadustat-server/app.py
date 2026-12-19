@@ -182,6 +182,7 @@ class Handler(SimpleHTTPRequestHandler):
             given = values[0] if len(values) == 1 else ""
             if not key or not hmac.compare_digest(key.encode("utf-8"), given.encode("utf-8")):
                 return self.send_json(403, {"ok": False, "error": "forbidden"})
+            headers_sent = False
             try:
                 with export_file() as output:
                     length = output.seek(0, 2)
@@ -191,6 +192,7 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_header("Content-Disposition", 'attachment; filename="homework.csv"')
                     self.send_header("Content-Length", str(length))
                     self.end_headers()
+                    headers_sent = True
                     if self.command != "HEAD":
                         try:
                             while True:
@@ -200,7 +202,10 @@ class Handler(SimpleHTTPRequestHandler):
                                 self.wfile.write(chunk)
                         except (BrokenPipeError, ConnectionResetError):
                             pass
-            except (sqlite3.Error, ValueError, KeyError, TypeError):
+            except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
+                if headers_sent:
+                    self.close_connection = True
+                    return None
                 return self.send_json(503, {"ok": False, "error": "storage"})
             return None
         if url.path.startswith("/api/"):
