@@ -111,8 +111,10 @@ function homeworkText() {
     `结论理由：${d.reason || "未填"}`,
     ""
   ];
-  HOMEWORK.forEach((q, i) => {
-    const a = snapshot ? snapshot.answers.find(answer => answer.id === q.id) : answerOf(q.id);
+  const questions = snapshot ? snapshot.answers.map(answer => ({id: answer.id,
+    title: HOMEWORK.find(question => question.id === answer.id)?.title || answer.id})) : HOMEWORK;
+  questions.forEach((q, i) => {
+    const a = snapshot ? snapshot.answers[i] : answerOf(q.id);
     lines.push(`第 ${i + 1} 题 ${q.title}`, `  选择：${names(LAYERS, a.layers)}`, `  理由：${a.reason}`, "");
   });
   return lines.join("\r\n");
