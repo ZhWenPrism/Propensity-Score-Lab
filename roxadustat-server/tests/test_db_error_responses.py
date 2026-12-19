@@ -18,7 +18,7 @@ class DatabaseErrorResponseTests(_support.ServerCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM submissions").fetchone()[0], 1)
 
     def test_export_failure_does_not_expose_database_details(self):
-        with patch.object(self.app, "export_csv", side_effect=sqlite3.DatabaseError("private path")):
+        with patch.object(self.app, "export_file", side_effect=sqlite3.DatabaseError("private path")):
             status, body = self.request("/api/submissions.csv?key=example-key")
             head_status, head_body = self.request("/api/submissions.csv?key=example-key", method="HEAD")
         self.assertEqual(status, 503)
@@ -27,7 +27,7 @@ class DatabaseErrorResponseTests(_support.ServerCase):
         self.assertEqual(self.request("/api/submissions.csv?key=example-key")[0], 200)
 
     def test_export_authentication_still_precedes_storage_access(self):
-        with patch.object(self.app, "export_csv") as export:
+        with patch.object(self.app, "export_file") as export:
             self.assertEqual(self.request("/api/submissions.csv?key=wrong")[0], 403)
         export.assert_not_called()
 

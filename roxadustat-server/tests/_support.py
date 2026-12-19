@@ -16,7 +16,8 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
 def load_server(argv=None):
     spec = importlib.util.spec_from_file_location("homework_server_test", APP)
     module = importlib.util.module_from_spec(spec)
-    with patch.object(sys, "argv", ["server"] if argv is None else argv):
+    with patch.object(sys, "argv", ["server"] if argv is None else argv), \
+         patch.object(sys, "path", [str(APP.parent)] + sys.path):
         spec.loader.exec_module(module)
     return module
 
