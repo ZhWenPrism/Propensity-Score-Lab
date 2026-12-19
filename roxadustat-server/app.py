@@ -29,7 +29,9 @@ from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SITE_DIR = os.path.abspath(os.environ.get("BRA_SITE_DIR", os.path.join(HERE, "..", "demo")))
+BUNDLED_SITE = os.path.join(HERE, "..", "demo")
+DEFAULT_SITE = BUNDLED_SITE if os.path.isfile(os.path.join(BUNDLED_SITE, "index.html")) else os.path.join(HERE, "..", "roxadustat")
+SITE_DIR = os.path.abspath(os.environ.get("BRA_SITE_DIR", DEFAULT_SITE))
 DATA_DIR = os.path.abspath(os.environ.get("BRA_DATA_DIR", os.path.join(HERE, "data")))
 KEY_FILE = os.environ.get("BRA_KEY_FILE", os.path.join(DATA_DIR, "teacher_key"))
 PORT = int(os.environ.get("BRA_PORT", "8080"))
