@@ -10,10 +10,8 @@ SQLite in BRA_DATA_DIR. The teacher downloads them as CSV with the key stored in
 Environment: BRA_PORT (default 8080; or pass the port as the first argument), BRA_HOST (default 0.0.0.0;
 127.0.0.1 when a reverse proxy sits in front), BRA_SITE_DIR, BRA_DATA_DIR, BRA_KEY_FILE.
 """
-from contextlib import closing
-import csv
+from contextlib import closing, contextmanager
 import hmac
-import io
 import json
 import mimetypes
 import os
@@ -22,12 +20,14 @@ import re
 import sqlite3
 import socket
 import sys
+import tempfile
 from datetime import datetime, timedelta
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import PureWindowsPath
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from submission_csv import safe_cell, write_csv
 from submission_schema import (AGENCIES, LAYERS, DECISIONS, RISK_TOOLS, clean,
                                enum_list, enum_choice, unique_json_object, validate)
 
@@ -65,34 +65,19 @@ def teacher_key():
         return ""
 
 
-def safe_cell(value):
-    text = str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+@contextmanager
+def export_file():
+    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b") as output:
+        with closing(db()) as con:
+            con.execute("BEGIN")
+            write_csv(lambda: con.execute("SELECT created_at, payload FROM submissions ORDER BY id"), output)
+        output.seek(0)
+        yield output
 
 
 def export_csv():
-    with closing(db()) as con:
-        rows = con.execute("SELECT created_at, payload FROM submissions ORDER BY id").fetchall()
-    rows = [(created, json.loads(payload)) for created, payload in rows]
-    question_ids = list(dict.fromkeys(answer["id"] for _, payload in rows for answer in payload["answers"]))
-    head = ["提交时间（北京时间）", "姓名", "扮演机构", "NDD 结论", "DD 结论", "风险管理", "结论理由", "NDD 主要分析", "DD 主要依据"]
-    for question_id in question_ids:
-        head += [question_id + " 选择", question_id + " 理由"]
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow([safe_cell(cell) for cell in head])
-    for created, p in rows:
-        d = p["decision"]
-        when = (datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ") + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
-        row = [when, p["name"], AGENCIES[p["agency"]], DECISIONS.get(d.get("ndd"), ""), DECISIONS.get(d.get("dd"), ""),
-               "、".join(RISK_TOOLS[k] for k in d.get("rm", [])), d.get("reason", ""), p["primary"].get("ndd", ""), p["primary"].get("dd", "")]
-        answers = {answer["id"]: answer for answer in p["answers"]}
-        for question_id in question_ids:
-            a = answers.get(question_id, {"layers": [], "reason": ""})
-            row += ["、".join(LAYERS[k] for k in a["layers"]), a["reason"]]
-        row.extend([""] * (len(head) - len(row)))
-        w.writerow([safe_cell(c) for c in row])
-    return ("﻿" + buf.getvalue()).encode("utf-8")
+    with export_file() as output:
+        return output.read()
 
 
 def checked_static_path(path):
@@ -198,16 +183,25 @@ class Handler(SimpleHTTPRequestHandler):
             if not key or not hmac.compare_digest(key.encode("utf-8"), given.encode("utf-8")):
                 return self.send_json(403, {"ok": False, "error": "forbidden"})
             try:
-                body = export_csv()
-            except sqlite3.Error:
+                with export_file() as output:
+                    length = output.seek(0, 2)
+                    output.seek(0)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition", 'attachment; filename="homework.csv"')
+                    self.send_header("Content-Length", str(length))
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        try:
+                            while True:
+                                chunk = output.read(65536)
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
+            except (sqlite3.Error, ValueError, KeyError, TypeError):
                 return self.send_json(503, {"ok": False, "error": "storage"})
-            self.send_response(200)
-            self.send_header("Content-Type", "text/csv; charset=utf-8")
-            self.send_header("Content-Disposition", "attachment; filename=\"homework.csv\"")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(body)
             return None
         if url.path.startswith("/api/"):
             return self.send_json(404, {"ok": False})
