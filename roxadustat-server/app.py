@@ -169,6 +169,16 @@ def checked_static_path(path):
     resolved = os.path.realpath(path)
     if os.path.commonpath([root, resolved]) != root:
         raise ValueError("static path leaves the site directory")
+    relative = os.path.relpath(resolved, root)
+    if any(part.startswith(".") for part in relative.split(os.sep)):
+        raise ValueError("hidden static path")
+    server_root = os.path.realpath(HERE)
+    try:
+        server_file = os.path.commonpath([server_root, resolved]) == server_root
+    except ValueError:
+        server_file = False
+    if server_file:
+        raise ValueError("server files are private")
     private = [KEY_FILE] + [DB + suffix for suffix in ("", "-wal", "-shm", "-journal")]
     if os.path.normcase(resolved) in {os.path.normcase(os.path.realpath(file)) for file in private}:
         raise ValueError("private file")
@@ -203,6 +213,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(404, "Not found")
             return None
         return SimpleHTTPRequestHandler.send_head(self)
+
+    def list_directory(self, path):
+        self.send_error(404, "Not found")
+        return None
 
     def request_path(self):
         try:
