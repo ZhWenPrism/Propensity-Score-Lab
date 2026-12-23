@@ -239,12 +239,12 @@ class Handler(SimpleHTTPRequestHandler):
         length = lengths[0] if lengths else 0
         if not 0 < length <= MAX_BODY:
             return self.send_json(413, {"ok": False, "error": "size"})
+        if self.headers.get_content_type() != "application/json":
+            return self.send_json(415, {"ok": False, "error": "media_type"})
         try:
             body = self.rfile.read(length)
             if len(body) != length:
                 raise ValueError("incomplete request body")
-            if self.headers.get_content_type() != "application/json":
-                return self.send_json(415, {"ok": False, "error": "media_type"})
             sub = validate(json.loads(body.decode("utf-8"), object_pairs_hook=unique_json_object))
         except socket.timeout:
             self.close_connection = True
