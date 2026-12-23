@@ -14,17 +14,16 @@ import hmac
 import json
 import mimetypes
 import os
-import posixpath
 import re
 import sqlite3
 import socket
 import sys
 from datetime import datetime, timedelta
 from http.server import HTTPServer, SimpleHTTPRequestHandler
-from pathlib import PureWindowsPath
 from socketserver import ThreadingMixIn
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
+import static_files
 import submission_store
 from submission_csv import safe_cell, write_csv
 from submission_schema import (AGENCIES, LAYERS, DECISIONS, RISK_TOOLS, clean,
@@ -66,25 +65,8 @@ def export_csv():
 
 
 def checked_static_path(path):
-    root = os.path.realpath(SITE_DIR)
-    resolved = os.path.realpath(path)
-    if os.path.commonpath([root, resolved]) != root:
-        raise ValueError("static path leaves the site directory")
-    relative = os.path.relpath(resolved, root)
-    if any(part.startswith(".") for part in relative.split(os.sep)):
-        raise ValueError("hidden static path")
-    server_root = os.path.realpath(HERE)
-    try:
-        server_file = os.path.commonpath([server_root, resolved]) == server_root
-    except ValueError:
-        server_file = False
-    if server_file:
-        raise ValueError("server files are private")
     private = [KEY_FILE] + [DB + suffix for suffix in ("", "-wal", "-shm", "-journal")]
-    if os.path.normcase(resolved) in {os.path.normcase(os.path.realpath(file)) for file in private}:
-        raise ValueError("private file")
-    return resolved
-
+    return static_files.checked_path(path, SITE_DIR, HERE, private)
 
 class Handler(SimpleHTTPRequestHandler):
     server_version = "BRA"
@@ -94,12 +76,7 @@ class Handler(SimpleHTTPRequestHandler):
         SimpleHTTPRequestHandler.setup(self)
 
     def translate_path(self, path):
-        path = posixpath.normpath(unquote(urlsplit(path).path))
-        parts = [p for p in path.split("/") if p and p not in (".", "..")]
-        if any("\\" in part or PureWindowsPath(part).drive or (os.name == "nt" and ":" in part)
-               for part in parts):
-            raise ValueError("invalid static path")
-        return checked_static_path(os.path.join(SITE_DIR, *parts))
+        return checked_static_path(static_files.site_path(path, SITE_DIR))
 
     def send_head(self):
         try:
