@@ -31,4 +31,4 @@
 
 课堂练习：每组选择扮演 FDA、EMA、NMPA 或 PMDA，只看该机构做决定时手上的证据卡，在工作台上选择分析、提交结论，揭晓本机构的真实决定后再比较四家机构，课后读对辩并完成作业。GitHub Pages 上不能在线收作业，学生提交后下载答案文件。证据卡中的数字与原文截图来自各机构公开的审评文件（FDA 咨询委员会简报与幻灯片、EMA EPAR、PMDA 审评报告、CDE 技术审评报告与说明书），版权归原机构。
 
-本地作业服务位于 `roxadustat-server/`：`app.py` 处理 HTTP 和 SQLite 读写，`submission_schema.py` 校验作业字段，`submission_csv.py` 生成 CSV。
+本地作业服务位于 `roxadustat-server/`：`app.py` 处理 HTTP，`static_files.py` 解析静态路径并校验文件可见性，`submission_store.py` 管理 SQLite 和快照导出，`submission_schema.py` 校验作业字段，`submission_csv.py` 生成 CSV。

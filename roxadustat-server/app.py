@@ -10,23 +10,21 @@ SQLite in BRA_DATA_DIR. The teacher downloads them as CSV with the key stored in
 Environment: BRA_PORT (default 8080; or pass the port as the first argument), BRA_HOST (default 0.0.0.0;
 127.0.0.1 when a reverse proxy sits in front), BRA_SITE_DIR, BRA_DATA_DIR, BRA_KEY_FILE.
 """
-from contextlib import closing, contextmanager
 import hmac
 import json
 import mimetypes
 import os
-import posixpath
 import re
 import sqlite3
 import socket
 import sys
-import tempfile
 from datetime import datetime, timedelta
 from http.server import HTTPServer, SimpleHTTPRequestHandler
-from pathlib import PureWindowsPath
 from socketserver import ThreadingMixIn
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
+import static_files
+import submission_store
 from submission_csv import safe_cell, write_csv
 from submission_schema import (AGENCIES, LAYERS, DECISIONS, RISK_TOOLS, clean,
                                enum_list, enum_choice, unique_json_object, validate)
@@ -48,14 +46,7 @@ mimetypes.add_type("text/javascript", ".js")
 
 
 def db():
-    con = sqlite3.connect(DB, timeout=10)
-    try:
-        con.execute("CREATE TABLE IF NOT EXISTS submissions (id INTEGER PRIMARY KEY, created_at TEXT, name TEXT, agency TEXT, payload TEXT)")
-    except BaseException:
-        con.close()
-        raise
-    return con
-
+    return submission_store.connect(DB)
 
 def teacher_key():
     try:
@@ -65,15 +56,8 @@ def teacher_key():
         return ""
 
 
-@contextmanager
 def export_file():
-    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b") as output:
-        with closing(db()) as con:
-            con.execute("BEGIN")
-            write_csv(lambda: con.execute("SELECT created_at, payload FROM submissions ORDER BY id"), output)
-        output.seek(0)
-        yield output
-
+    return submission_store.export_file(db, write_csv)
 
 def export_csv():
     with export_file() as output:
@@ -81,25 +65,8 @@ def export_csv():
 
 
 def checked_static_path(path):
-    root = os.path.realpath(SITE_DIR)
-    resolved = os.path.realpath(path)
-    if os.path.commonpath([root, resolved]) != root:
-        raise ValueError("static path leaves the site directory")
-    relative = os.path.relpath(resolved, root)
-    if any(part.startswith(".") for part in relative.split(os.sep)):
-        raise ValueError("hidden static path")
-    server_root = os.path.realpath(HERE)
-    try:
-        server_file = os.path.commonpath([server_root, resolved]) == server_root
-    except ValueError:
-        server_file = False
-    if server_file:
-        raise ValueError("server files are private")
     private = [KEY_FILE] + [DB + suffix for suffix in ("", "-wal", "-shm", "-journal")]
-    if os.path.normcase(resolved) in {os.path.normcase(os.path.realpath(file)) for file in private}:
-        raise ValueError("private file")
-    return resolved
-
+    return static_files.checked_path(path, SITE_DIR, HERE, private)
 
 class Handler(SimpleHTTPRequestHandler):
     server_version = "BRA"
@@ -109,12 +76,7 @@ class Handler(SimpleHTTPRequestHandler):
         SimpleHTTPRequestHandler.setup(self)
 
     def translate_path(self, path):
-        path = posixpath.normpath(unquote(urlsplit(path).path))
-        parts = [p for p in path.split("/") if p and p not in (".", "..")]
-        if any("\\" in part or PureWindowsPath(part).drive or (os.name == "nt" and ":" in part)
-               for part in parts):
-            raise ValueError("invalid static path")
-        return checked_static_path(os.path.join(SITE_DIR, *parts))
+        return checked_static_path(static_files.site_path(path, SITE_DIR))
 
     def send_head(self):
         try:
@@ -226,6 +188,8 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if url.path != "/api/submit":
             return self.send_json(404, {"ok": False})
+        if self.headers.get_all("Transfer-Encoding"):
+            return self.send_json(400, {"ok": False, "error": "invalid"})
         try:
             values = [value.strip(" \t") for header in self.headers.get_all("Content-Length", [])
                       for value in header.split(",")]
@@ -239,12 +203,12 @@ class Handler(SimpleHTTPRequestHandler):
         length = lengths[0] if lengths else 0
         if not 0 < length <= MAX_BODY:
             return self.send_json(413, {"ok": False, "error": "size"})
+        if self.headers.get_content_type() != "application/json":
+            return self.send_json(415, {"ok": False, "error": "media_type"})
         try:
             body = self.rfile.read(length)
             if len(body) != length:
                 raise ValueError("incomplete request body")
-            if self.headers.get_content_type() != "application/json":
-                return self.send_json(415, {"ok": False, "error": "media_type"})
             sub = validate(json.loads(body.decode("utf-8"), object_pairs_hook=unique_json_object))
         except socket.timeout:
             self.close_connection = True
@@ -253,13 +217,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(400, {"ok": False, "error": "invalid"})
         created = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
-            with closing(db()) as con:
-                with con:
-                    cur = con.execute("INSERT INTO submissions (created_at, name, agency, payload) VALUES (?, ?, ?, ?)",
-                                      (created, sub["name"], sub["agency"], json.dumps(sub, ensure_ascii=False)))
+            identifier = submission_store.save_submission(db, created, sub)
         except sqlite3.Error:
             return self.send_json(503, {"ok": False, "error": "storage"})
-        return self.send_json(200, {"ok": True, "id": cur.lastrowid})
+        return self.send_json(200, {"ok": True, "id": identifier})
 
 
 class Server(ThreadingMixIn, HTTPServer):
