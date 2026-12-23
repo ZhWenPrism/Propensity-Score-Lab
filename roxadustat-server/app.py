@@ -226,6 +226,8 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if url.path != "/api/submit":
             return self.send_json(404, {"ok": False})
+        if self.headers.get_all("Transfer-Encoding"):
+            return self.send_json(400, {"ok": False, "error": "invalid"})
         try:
             values = [value.strip(" \t") for header in self.headers.get_all("Content-Length", [])
                       for value in header.split(",")]
